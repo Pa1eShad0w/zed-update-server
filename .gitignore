@@ -1,0 +1,21 @@
+# Go build artefacts
+/bin/
+/dist/
+*.exe
+
+# Go workspace caches that may appear at repo root
+/go.work
+/go.work.sum
+
+# Test harness — local-only state
+test/.env
+test/data/
+test/logs/
+
+# Worker runtime state when developed locally
+state.json
+
+# Editor / OS leftovers
+.DS_Store
+*.swp
+*.tmp
