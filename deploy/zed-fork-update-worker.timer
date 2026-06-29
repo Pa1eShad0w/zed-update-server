@@ -1,0 +1,13 @@
+[Unit]
+Description=Run zed-fork-update-worker every 5 minutes
+
+[Timer]
+# Wait 2 minutes after boot before the first poll so network and DNS
+# have had a chance to come up.
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Unit=zed-fork-update-worker.service
+
+[Install]
+WantedBy=timers.target

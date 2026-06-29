@@ -1,0 +1,20 @@
+[Unit]
+Description=Pull Zed fork releases from GitHub into the intranet store
+Documentation=https://intra.update.corp/download
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=zed-update
+# flock -n: if a previous run is still going (slow GH, large installer)
+# this invocation exits 0 immediately, the timer reschedules in 5 min.
+# Never two workers writing the same store at once.
+ExecStart=/usr/bin/flock -n /var/lock/zed-fork-update-worker.lock /usr/local/bin/zed-fork-update-worker --config /etc/zed-fork-update-worker/config.yaml
+ProtectSystem=strict
+ReadWritePaths=/var/www/zed-fork-update /var/lib/zed-fork-update-worker /var/lock
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

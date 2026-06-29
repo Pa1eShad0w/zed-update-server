@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Zed Fork - internal download</title>
+<style>
+  body { font-family: -apple-system, Segoe UI, Helvetica, Arial, sans-serif;
+         max-width: 720px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+  code, pre { background: #f4f4f4; padding: 0.15em 0.3em; border-radius: 3px; }
+  pre { padding: 0.75em 1em; overflow-x: auto; }
+  h1 { margin-bottom: 0.25rem; }
+  .subtitle { color: #666; margin-top: 0; }
+  .note { background: #fff7d6; border-left: 4px solid #e0c200;
+          padding: 0.5em 1em; margin: 1em 0; }
+</style>
+</head>
+<body>
+
+<h1>Zed Fork</h1>
+<p class="subtitle">Internal distribution of Zed with the Perforce integration.</p>
+
+<h2>Download the latest installer</h2>
+<p>
+  The current installer manifest (JSON):
+  <a href="/releases/fork/latest/asset">/releases/fork/latest/asset</a>.
+  The <code>url</code> field in that JSON points to the actual <code>.exe</code>
+  under <code>/blob/</code>.
+</p>
+<p>
+  Quick download from a shell:
+</p>
+<pre>curl -s http://intra.update.corp/releases/fork/latest/asset \
+  | jq -r .url | xargs curl -O</pre>
+
+<h2>After installing: enable auto-update</h2>
+<p>
+  Open <em>Settings</em> in Zed (Ctrl+,) and add the following so the client
+  polls this server every hour:
+</p>
+<pre>{
+  "auto_update": {
+    "server_url": "http://intra.update.corp"
+  }
+}</pre>
+<p>
+  Or use <em>Settings UI -> Auto Update -> Update server URL</em>.
+</p>
+
+<div class="note">
+  <strong>Note:</strong> if <code>auto_update.server_url</code> is empty or
+  invalid, the client disables polling entirely - it will not fall back to
+  the upstream <code>zed.dev</code> servers. This keeps the fork client off
+  the public update channel.
+</div>
+
+<h2>How it works</h2>
+<p>
+  The Zed client polls <code>/releases/fork/latest/asset</code> every hour.
+  When it sees a version newer than the one installed, it downloads the
+  installer, verifies its SHA256 against the manifest, stages it next to
+  <code>Zed.exe</code>, and applies the update on the next restart.
+  All traffic stays on the intranet; no telemetry is sent.
+</p>
+
+<h2>Release notes</h2>
+<p>
+  Notes for any released version live at
+  <code>/releases/fork/&lt;version&gt;/notes</code>, e.g.
+  <a href="/releases/fork/latest/notes">/releases/fork/latest/notes</a>.
+</p>
+
+</body>
+</html>

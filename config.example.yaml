@@ -1,0 +1,34 @@
+# Example configuration for zed-fork-update-worker.
+#
+# Copy to /etc/zed-fork-update-worker/config.yaml and adjust.
+# The token file must be mode 0600, owned by the zed-update user.
+
+github:
+  owner: <your-org>
+  repo:  zed-perforce-fork
+  token_file: /etc/zed-fork-update-worker/gh-token   # mode 0600
+
+store:
+  # nginx document root. The worker creates and maintains these subpaths
+  # underneath:
+  #   releases/fork/<ver>/asset.json
+  #   releases/fork/<ver>/notes.md
+  #   releases/fork/<ver>/SHA256SUMS.txt
+  #   releases/fork/latest         -> symlink to highest <ver>
+  #   blob/<installer-filename>
+  #   .staging/                    -> ephemeral download scratch (same fs as root)
+  root: /var/www/zed-fork-update
+
+server:
+  # Absolute URL used in the asset.json `url` field. Must be the same host
+  # the client points `auto_update.server_url` at, otherwise the installer
+  # download will fall over.
+  base_url: http://intra.update.corp
+
+# Regex documenting the tag pattern the worker honours. Source of truth is
+# gh.IsForkTag in code; this entry is informational for ops.
+tag_pattern: '^v\d+\.\d+\.\d+-fork\.\d+$'
+
+# Reserved for a future in-run cache of "tags already processed this poll".
+# Disk (releases/fork/<ver>/asset.json existence) is the durable state.
+state_file: /var/lib/zed-fork-update-worker/state.json
