@@ -168,6 +168,21 @@ GitHub (public)         Internal Pull Worker         nginx (intranet)
 | Pull worker + nginx + ops | **本目录** |
 | 客户端 `auto_update.server_url` 文档 | 两边各引一份：`zed-src/docs/` 给用户，本目录给运维 |
 
+## 部署前必跑 (Verification before first deploy)
+
+Worker 代码在 Windows 开发机上实现 + 静态分析通过，但**没有跑过 `go build` / `go test`**（开发机无 Go 工具链）。**首个 Linux 部署机必须先执行**：
+
+```bash
+cd intranet-update-server
+go mod tidy        # 生成 go.sum
+go build ./...     # 编译验证
+go test ./...      # 24 个测试（Linux 全跑；Windows 跳 8 个 symlink 用例）
+```
+
+预期：所有测试通过。失败则按 RUNBOOK §2.5 排查（或回看 `internal/{gh,store,worker}/*_test.go`）。
+
+`go.sum` **没有**进入 commit（无法在开发机生成可信哈希）；`go mod tidy` 是首步。
+
 ## 暂未决定 / 留 TODO
 
 - worker 是否需要 webhook fast-path（GH 有 release → 立即触发，而不是等 5min）？一期只用 pull-by-cron（避免开公网入站）；如果未来允许内网接受 GH webhook，可加 `/webhook` 路由作为 push 触发 + HMAC 校验。
