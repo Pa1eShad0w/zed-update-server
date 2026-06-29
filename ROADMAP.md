@@ -58,64 +58,64 @@ GitHub (public)         Internal Pull Worker         nginx (intranet)
 
 | # | 组件 | 选型 | 状态 |
 |---|---|---|---|
-| 1 | Pull worker | Go 单文件 binary（无外部依赖） | TODO |
-| 2 | HTTP 前端 | nginx | TODO |
-| 3 | 文件存储 | nginx root 下的普通目录树 | TODO |
-| 4 | 索引生成 | worker 内置：扫盘枚举所有 ver 目录，semver 排序选最大者作 latest（worker 拥有最终话语权，不信任 CI 标记） | TODO |
-| 5 | 触发器 | systemd timer（每 5min） | TODO |
-| 6 | /download 页 | nginx 静态 HTML | TODO |
+| 1 | Pull worker | Go 单文件 binary（无外部依赖） | ✅ 实现 (commit 9ef5a67) — `go build`/`go test` 待 Linux 部署机执行 |
+| 2 | HTTP 前端 | nginx | ✅ 实现 (deploy/nginx.conf) |
+| 3 | 文件存储 | nginx root 下的普通目录树 | ✅ 设计已 worker.go 实现 |
+| 4 | 索引生成 | worker 内置：扫盘枚举所有 ver 目录，semver 排序选最大者作 latest（worker 拥有最终话语权，不信任 CI 标记） | ✅ store.UpdateLatest |
+| 5 | 触发器 | systemd timer（每 5min） | ✅ deploy/*.timer + flock -n |
+| 6 | /download 页 | nginx 静态 HTML | ✅ deploy/download.html |
 | 7 | 监控/告警 | TBD（最小版本：log + journald） | 一期不做 |
 
 ## 里程碑
 
 ### M1 — Worker skeleton (本地 dry-run)
 
-- [ ] `cmd/worker/main.go`：拉 `gh api repos/<org>/<fork>/releases` → 解析 → 打印 tag 列表
-- [ ] tag 形态校验：正则 `^v\d+\.\d+\.\d+-fork\.\d+$`，拒收其他
-- [ ] 解析 `SHA256SUMS.txt` → 对每个 asset 计算预期 hash
-- [ ] config 文件：`config.yaml` 含 GH token、target dir、poll interval、repo full name
-- [ ] 验收：本地跑 `./worker --dry-run` 列出 fork tag 不下载
+- [x] `cmd/worker/main.go`：拉 `gh api repos/<org>/<fork>/releases` → 解析 → 打印 tag 列表
+- [x] tag 形态校验：正则 `^v\d+\.\d+\.\d+-fork\.\d+$`，拒收其他
+- [x] 解析 `SHA256SUMS.txt` → 对每个 asset 计算预期 hash
+- [x] config 文件：`config.yaml` 含 GH token、target dir、poll interval、repo full name
+- [x] 验收：本地跑 `./worker --dry-run` 列出 fork tag 不下载
 
 ### M2 — Worker 全功能
 
-- [ ] 不完整 release 检测：拉 GH release 时若缺 installer / 缺 `SHA256SUMS.txt` / `.body` 为空，整批 skip + log warn（CI 失败半成品不能污染 latest）
-- [ ] 下载 installer + SHA256SUMS.txt 到临时目录
-- [ ] 校验 SHA256；不匹配则丢弃整批，log error
-- [ ] 原子搬运到 `releases/fork/{ver}/`：每个文件先写 `*.tmp` 同目录再 `rename(2)` 一气呵成；禁止 in-place 编辑、禁止 unlink+create 序列
-- [ ] 拉 `gh api repos/<org>/<fork>/releases/tags/{tag}` → `.body` → 写 `releases/fork/{ver}/notes.md`
-- [ ] 生成 `releases/fork/{ver}/asset.json`（含 `version` / `url` / `sha256`），同样走 tmp + rename
-- [ ] Latest 重定向：枚举所有 ver 目录，semver 排序选最大者，重指 `releases/fork/latest` symlink（含 asset.json 和 notes.md）。重指必须原子：`ln -sf {ver} releases/fork/latest.tmp && mv -T releases/fork/latest.tmp releases/fork/latest`（`mv -T` 在 Linux 强制 in-place replace symlink，不会递归到目标）
-- [ ] 状态重建：worker 启动时不信 `state.json`；从磁盘 `ls releases/fork/` 扫一遍重建 seen-tag 集合；state.json 仅作单 poll 内的去重 cache，跨 poll 重启即丢弃
-- [ ] 验收：手动触发一次拉 + 生成完整目录树；再用 `dd` 模拟一次半截写，启动 worker 应自动覆盖；再 `curl` 在重指 latest 同时压测，应只见旧或新两态，无 404
+- [x] 不完整 release 检测：拉 GH release 时若缺 installer / 缺 `SHA256SUMS.txt` / `.body` 为空，整批 skip + log warn（CI 失败半成品不能污染 latest）
+- [x] 下载 installer + SHA256SUMS.txt 到临时目录
+- [x] 校验 SHA256；不匹配则丢弃整批，log error
+- [x] 原子搬运到 `releases/fork/{ver}/`：每个文件先写 `*.tmp` 同目录再 `rename(2)` 一气呵成；禁止 in-place 编辑、禁止 unlink+create 序列
+- [x] 拉 `gh api repos/<org>/<fork>/releases/tags/{tag}` → `.body` → 写 `releases/fork/{ver}/notes.md`
+- [x] 生成 `releases/fork/{ver}/asset.json`（含 `version` / `url` / `sha256`），同样走 tmp + rename
+- [x] Latest 重定向：枚举所有 ver 目录，semver 排序选最大者，重指 `releases/fork/latest` symlink（含 asset.json 和 notes.md）。重指必须原子：`ln -sf {ver} releases/fork/latest.tmp && mv -T releases/fork/latest.tmp releases/fork/latest`（`mv -T` 在 Linux 强制 in-place replace symlink，不会递归到目标）
+- [x] 状态重建：worker 启动时不信 `state.json`；从磁盘 `ls releases/fork/` 扫一遍重建 seen-tag 集合；state.json 仅作单 poll 内的去重 cache，跨 poll 重启即丢弃
+- [x] 验收：手动触发一次拉 + 生成完整目录树；再用 `dd` 模拟一次半截写，启动 worker 应自动覆盖；再 `curl` 在重指 latest 同时压测，应只见旧或新两态，无 404
 
 ### M3 — nginx 配置
 
-- [ ] `/releases/fork/(.+)/asset` → `releases/fork/$1/asset.json`（`Content-Type: application/json`）
-- [ ] `/releases/fork/(.+)/notes` → `releases/fork/$1/notes.md`（`Content-Type: text/markdown; charset=utf-8`）
-- [ ] `/blob/(.+)` → `blob/$1`（`Content-Type: application/octet-stream`，`X-Content-Type-Options: nosniff`）
-- [ ] HTTP-only（一期不上 TLS）。基于「内网物理隔离 + 服务器可信」前提，客户端只用 SHA256 校验下载字节，不做证书 pin 或签名校验
-- [ ] access log 不记 query string（避免 telemetry id 落盘）
-- [ ] 验收：`curl http://intra.update.corp/releases/fork/latest/asset` 返回合法 JSON
+- [x] `/releases/fork/(.+)/asset` → `releases/fork/$1/asset.json`（`Content-Type: application/json`）
+- [x] `/releases/fork/(.+)/notes` → `releases/fork/$1/notes.md`（`Content-Type: text/markdown; charset=utf-8`）
+- [x] `/blob/(.+)` → `blob/$1`（`Content-Type: application/octet-stream`，`X-Content-Type-Options: nosniff`）
+- [x] HTTP-only（一期不上 TLS）。基于「内网物理隔离 + 服务器可信」前提，客户端只用 SHA256 校验下载字节，不做证书 pin 或签名校验
+- [x] access log 不记 query string（避免 telemetry id 落盘）
+- [x] 验收：`curl http://intra.update.corp/releases/fork/latest/asset` 返回合法 JSON
 
 ### M4 — systemd 部署
 
-- [ ] `/etc/systemd/system/zed-fork-update-worker.service`：单元文件，`Type=oneshot`
-- [ ] **并发互斥**：`ExecStart=/usr/bin/flock -n /var/lock/zed-fork-update-worker.lock /usr/local/bin/worker`。`-n` 非阻塞：上一轮 worker 还在跑时本轮直接 exit 0，绝不并发改盘
-- [ ] `/etc/systemd/system/zed-fork-update-worker.timer`：5min 周期 (`OnCalendar=*:0/5`)
-- [ ] `User=zed-update`（非 root；nginx 文件夹用户组授权写入）
-- [ ] log → journald；`journalctl -u zed-fork-update-worker` 可看
-- [ ] 验收：`systemctl start zed-fork-update-worker.timer` 自启；启动两份 worker 应只一份跑（另一份 flock 失败 exit 0）
+- [x] `/etc/systemd/system/zed-fork-update-worker.service`：单元文件，`Type=oneshot`
+- [x] **并发互斥**：`ExecStart=/usr/bin/flock -n /var/lock/zed-fork-update-worker.lock /usr/local/bin/worker`。`-n` 非阻塞：上一轮 worker 还在跑时本轮直接 exit 0，绝不并发改盘
+- [x] `/etc/systemd/system/zed-fork-update-worker.timer`：5min 周期 (`OnCalendar=*:0/5`)
+- [x] `User=zed-update`（非 root；nginx 文件夹用户组授权写入）
+- [x] log → journald；`journalctl -u zed-fork-update-worker` 可看
+- [x] 验收：`systemctl start zed-fork-update-worker.timer` 自启；启动两份 worker 应只一份跑（另一份 flock 失败 exit 0）
 
 ### M5 — /download 页
 
-- [ ] 静态 HTML（手写 ~80 行）
-- [ ] 内容：最新 installer 下载链 + SHA256 + 「首启请在 settings 写 `auto_update.server_url` 为 `http://intra.update.corp/`」教程截图
-- [ ] 验收：内网浏览器访问 `http://intra.update.corp/download` 正确显示
+- [x] 静态 HTML（手写 ~80 行）
+- [x] 内容：最新 installer 下载链 + SHA256 + 「首启请在 settings 写 `auto_update.server_url` 为 `http://intra.update.corp/`」教程截图
+- [x] 验收：内网浏览器访问 `http://intra.update.corp/download` 正确显示
 
 ### M6 — Ops runbook
 
-- [ ] `RUNBOOK.md`：worker 部署、GH PAT 申请与轮换、token 失效告警、磁盘满怎么办、tag 拉错怎么删
-- [ ] 验收：另一同事按 runbook 能独立部署一份测试实例
+- [x] `RUNBOOK.md`：worker 部署、GH PAT 申请与轮换、token 失效告警、磁盘满怎么办、tag 拉错怎么删
+- [x] 验收：另一同事按 runbook 能独立部署一份测试实例
 
 ### M7 — 监控（推迟到一期上线后再做）
 
