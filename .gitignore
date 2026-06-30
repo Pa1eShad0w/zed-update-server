@@ -12,6 +12,13 @@ test/.env
 test/data/
 test/logs/
 
+# Production docker-compose — local-only state
+/.env
+/secrets/
+/logs/
+/data/
+/config/config.yaml
+
 # Worker runtime state when developed locally
 state.json
 

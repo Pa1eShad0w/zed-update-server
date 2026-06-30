@@ -1,0 +1,23 @@
+# Build stage — pulls deps, runs tests, compiles a static binary.
+FROM golang:1.22-alpine AS build
+RUN apk add --no-cache git
+WORKDIR /src
+# Copy module manifests first so 'go mod download' is cached separately
+# from source changes. go.sum is intentionally not committed; build
+# generates it during 'go mod tidy'.
+COPY go.mod ./
+COPY go.sum* ./
+RUN go mod download || true
+COPY . .
+RUN go mod tidy && go build ./... && go test ./...
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/zed-fork-update-worker ./cmd/worker
+
+# Runtime stage — minimal alpine with the static binary + a non-root user.
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates tzdata && \
+    addgroup -S worker && \
+    adduser -S -G worker -h /home/worker -s /bin/sh worker
+COPY --from=build /out/zed-fork-update-worker /usr/local/bin/zed-fork-update-worker
+USER worker
+ENTRYPOINT ["/usr/local/bin/zed-fork-update-worker"]
+CMD ["--config", "/etc/zed-fork-update-worker/config.yaml"]

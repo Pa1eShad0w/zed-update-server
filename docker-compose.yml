@@ -1,0 +1,104 @@
+# Production-style intranet fork update server.
+#
+# Two services share a read/write volume; the worker writes the release tree,
+# nginx serves it read-only. Worker runs one-shot per docker-compose run-style
+# invocation (via the timer pattern, or just `docker compose up` periodically).
+# For permanent operation use the timer service or a host-side systemd timer.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    restart: "no"  # one-shot; systemd-equivalent timer drives the schedule
+    logging: *default-logging
+    env_file: .env
+    volumes:
+      - ./config/config.yaml:/etc/zed-fork-update-worker/config.yaml:ro
+      - ./secrets/gh-token:/etc/zed-fork-update-worker/gh-token:ro
+      - storage:/var/www/zed-fork-update
+      - worker-state:/var/lib/zed-fork-update-worker
+    # Hardening
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  # Periodic kicker — replaces a host-side systemd timer for docker-only
+  # deploys. Launches the worker every WORKER_POLL_INTERVAL seconds via a
+  # tiny alpine cron. For systemd-driven deploys, leave this profile OFF and
+  # use deploy/zed-fork-update-worker.{service,timer} on the host instead.
+  #
+  # SECURITY NOTE: this service mounts /var/run/docker.sock so it can run
+  # `docker compose run worker`. A container with docker.sock can take over
+  # the host (start privileged containers, mount host dirs, etc.). Treat the
+  # `with-timer` profile as roughly equivalent to running the timer as root
+  # on the host — only enable on a trusted ops box. Prefer systemd timer on
+  # production hosts.
+  worker-timer:
+    image: alpine:3.20
+    restart: unless-stopped
+    logging: *default-logging
+    env_file: .env
+    command:
+      - /bin/sh
+      - -c
+      - |
+        apk add --no-cache docker-cli >/dev/null
+        echo "worker-timer: tick interval ${WORKER_POLL_INTERVAL:-300}s"
+        while true; do
+          sleep "${WORKER_POLL_INTERVAL:-300}"
+          docker compose -f /compose/docker-compose.yml run --rm worker || \
+            echo "worker run exited non-zero (logged above)"
+        done
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:/compose:ro
+    profiles: ["with-timer"]
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    # Intentionally NO env_file — nginx config is fully static; secrets stay
+    # on the worker side. Avoid leaking GH_OWNER/GH_REPO into nginx env.
+    depends_on:
+      - worker
+    ports:
+      # Production default: 0.0.0.0:80 (intended for a real intranet host).
+      # For local sanity testing, set HTTP_BIND_ADDR=127.0.0.1 + HTTP_PORT=18080
+      # in .env so the rig stays off the LAN.
+      - "${HTTP_BIND_ADDR:-0.0.0.0}:${HTTP_PORT:-80}:80"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - storage:/var/www/zed-fork-update:ro
+      - ./logs:/var/log/nginx
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - CHOWN
+      - SETGID
+      - SETUID
+      - DAC_OVERRIDE
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  storage:
+    # Shared read/write between worker (rw) and nginx (ro).
+  worker-state:
+    # Persists state.json across worker runs.
