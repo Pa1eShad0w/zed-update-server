@@ -12,6 +12,42 @@ x-logging: &default-logging
     max-file: "5"
 
 services:
+  # One-shot bootstrap: docker creates `storage` named-volume root-owned at
+  # first up, but the worker container runs as the non-root `worker` user
+  # (uid 100 per Dockerfile.worker) and our cap_drop ALL strips CHOWN from
+  # the worker itself. Without this init step the first `worker run` fails
+  # with `mkdir /var/www/zed-fork-update/releases: permission denied`.
+  #
+  # This service uses upstream `alpine` (no read_only / cap_drop) just long
+  # enough to chown the volume root, then exits. Worker `depends_on:` it
+  # with condition `service_completed_successfully` so subsequent ups skip
+  # it (already-correct ownership is a fast idempotent re-chown).
+  volume-init:
+    image: alpine:3.20
+    user: "0:0"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        mkdir -p /var/www/zed-fork-update/releases /var/www/zed-fork-update/blob /var/www/zed-fork-update/.staging
+        chown -R 100:101 /var/www/zed-fork-update
+        mkdir -p /var/lib/zed-fork-update-worker
+        chown -R 100:101 /var/lib/zed-fork-update-worker
+        echo "volume-init: ownership set to uid 100 / gid 101 (worker)"
+    volumes:
+      - storage:/var/www/zed-fork-update
+      - worker-state:/var/lib/zed-fork-update-worker
+
   worker:
     build:
       context: .
@@ -19,6 +55,9 @@ services:
     restart: "no"  # one-shot; systemd-equivalent timer drives the schedule
     logging: *default-logging
     env_file: .env
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
     volumes:
       - ./config/config.yaml:/etc/zed-fork-update-worker/config.yaml:ro
       - ./secrets/gh-token:/etc/zed-fork-update-worker/gh-token:ro
