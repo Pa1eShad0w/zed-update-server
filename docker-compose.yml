@@ -40,6 +40,25 @@ services:
       - |
         set -eu
         mkdir -p /var/www/zed-fork-update/releases /var/www/zed-fork-update/blob /var/www/zed-fork-update/.staging
+        # Copy the static landing page into the storage volume so nginx
+        # (mounted read-only at the same path) can serve `/download` via
+        # `try_files /download.html =404`. A nested file bind on top of
+        # the ro storage mount fails at runc with "read-only file system",
+        # so we materialize it here instead. Idempotent — overwrites on
+        # every up so edits to deploy/download.html propagate after a
+        # `docker compose run --rm volume-init` (or any restart).
+        #
+        # Guard: if the bind mount at /srv/static/download.html resolved
+        # to an empty directory (Docker creates an empty dir when the
+        # host-side source path is missing), skip the copy and keep any
+        # existing download.html rather than crashing with ENOTDIR.
+        if [ -f /srv/static/download.html ]; then
+          cp /srv/static/download.html /var/www/zed-fork-update/download.html
+        elif [ -f /var/www/zed-fork-update/download.html ]; then
+          echo "volume-init: /srv/static/download.html is not a regular file (bind mount may have failed); keeping existing copy"
+        else
+          echo "volume-init: WARNING: /srv/static/download.html is not a regular file and no existing download.html in storage" >&2
+        fi
         chown -R 100:101 /var/www/zed-fork-update
         mkdir -p /var/lib/zed-fork-update-worker
         chown -R 100:101 /var/lib/zed-fork-update-worker
@@ -47,6 +66,7 @@ services:
     volumes:
       - storage:/var/www/zed-fork-update
       - worker-state:/var/lib/zed-fork-update-worker
+      - ./deploy/download.html:/srv/static/download.html:ro
 
   worker:
     build:
@@ -77,12 +97,12 @@ services:
   # tiny alpine cron. For systemd-driven deploys, leave this profile OFF and
   # use deploy/zed-fork-update-worker.{service,timer} on the host instead.
   #
-  # SECURITY NOTE: this service mounts /var/run/docker.sock so it can run
-  # `docker compose run worker`. A container with docker.sock can take over
-  # the host (start privileged containers, mount host dirs, etc.). Treat the
-  # `with-timer` profile as roughly equivalent to running the timer as root
-  # on the host — only enable on a trusted ops box. Prefer systemd timer on
-  # production hosts.
+  # SECURITY NOTE: this service mounts /var/run/docker.sock so it can
+  # `docker start` the worker container. A container with docker.sock can
+  # take over the host (start privileged containers, mount host dirs, etc.).
+  # Treat the `with-timer` profile as roughly equivalent to running the
+  # timer as root on the host — only enable on a trusted ops box. Prefer
+  # systemd timer on production hosts.
   worker-timer:
     image: alpine:3.20
     restart: unless-stopped
@@ -92,16 +112,54 @@ services:
       - /bin/sh
       - -c
       - |
+        set -eu
         apk add --no-cache docker-cli >/dev/null
-        echo "worker-timer: tick interval ${WORKER_POLL_INTERVAL:-300}s"
+        # The timer deliberately does NOT run `docker compose` itself.
+        # Compose running inside this container would have to hand the
+        # daemon bind-mount source paths, but every path this container
+        # can name lives in its own Linux namespace — on Docker Desktop
+        # for Windows the daemon reports Windows sources (C:\...) which a
+        # Linux-side compose mangles into "/C:\..." and the daemon then
+        # rejects as "not a valid Windows path", failing every tick.
+        # Instead the host-side `docker compose up` creates the one-shot
+        # worker container ONCE with correctly resolved mounts, and each
+        # tick just re-starts that existing container, located via its
+        # compose labels. No path ever crosses the container/host
+        # boundary, on any host OS. Trade-off: the worker container is
+        # frozen at its last host-side `docker compose up`. Config, token,
+        # image, or compose-file changes all want a host-side
+        # `docker compose up -d` afterwards — single-file bind mounts pin
+        # the original inode, so an editor save (rename) on gh-token or
+        # config.yaml is NOT reliably visible inside the frozen container.
+        #
+        # Project name must match the host-side `docker compose up`'s
+        # project (defaults to the compose file's parent dir name).
+        # Override COMPOSE_PROJECT_NAME in .env if you renamed the dir.
+        #
+        # $$-prefix escapes the $ so compose does NOT interpolate at parse
+        # time — the container shell handles it at runtime. Also avoid the
+        # shell-only dollar-brace VAR-colon-equals-default form (compose's
+        # YAML parser rejects colon-equals even in escaped blocks and even
+        # in comments); use `[ -z ]` + assignment instead.
+        [ -z "$${COMPOSE_PROJECT_NAME:-}" ] && COMPOSE_PROJECT_NAME=intranet-update-server
+        echo "worker-timer: tick interval $${WORKER_POLL_INTERVAL:-300}s, project $$COMPOSE_PROJECT_NAME"
         while true; do
-          sleep "${WORKER_POLL_INTERVAL:-300}"
-          docker compose -f /compose/docker-compose.yml run --rm worker || \
-            echo "worker run exited non-zero (logged above)"
+          sleep "$${WORKER_POLL_INTERVAL:-300}"
+          # oneoff=False excludes leftover `docker compose run` containers;
+          # we want the long-lived service container `up` created.
+          wid=$$(docker ps -a \
+            --filter "label=com.docker.compose.project=$$COMPOSE_PROJECT_NAME" \
+            --filter "label=com.docker.compose.service=worker" \
+            --filter "label=com.docker.compose.oneoff=False" \
+            --format '{{.ID}}' | head -n 1)
+          if [ -z "$$wid" ]; then
+            echo "worker-timer: no worker container in project $$COMPOSE_PROJECT_NAME — run 'docker compose up -d' on the host first" >&2
+            continue
+          fi
+          docker start -a "$$wid" || echo "worker run exited non-zero (logged above)"
         done
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - .:/compose:ro
     profiles: ["with-timer"]
 
   nginx:
