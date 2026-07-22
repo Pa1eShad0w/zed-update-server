@@ -31,6 +31,14 @@ func WriteAtomic(path string, data []byte) error {
 	}
 	tmpName := f.Name()
 	defer os.Remove(tmpName) // no-op when rename succeeded.
+	// os.CreateTemp defaults to mode 0600 (owner-only). nginx runs as a
+	// different uid than the worker (worker=uid 100, nginx=uid 101 per
+	// docker-compose.yml), so 0600 would 403 every client request.
+	// Chmod before write so the final renamed file is world-readable.
+	if err := os.Chmod(tmpName, 0644); err != nil {
+		f.Close()
+		return err
+	}
 	if _, err := f.Write(data); err != nil {
 		f.Close()
 		return err
